@@ -1,5 +1,7 @@
 .git
 **/target
+/native_bridge/bin
+/native_bridge/obj
 **/__pycache__
 tests/fixtures/**/obj
 tests/fixtures/**/bin

@@ -597,7 +597,7 @@ impl<T: PsrpTransport> PipelineHandle<'_, T> {
     /// state and return the collected [`PipelineResult`].
     pub async fn collect(mut self) -> Result<PipelineResult> {
         self.end_input().await?;
-        self.drain_loop(tokio_util::sync::CancellationToken::new())
+        self.drain_loop(tokio_util::sync::CancellationToken::new(), None)
             .await
     }
 
@@ -607,7 +607,15 @@ impl<T: PsrpTransport> PipelineHandle<'_, T> {
         cancel: tokio_util::sync::CancellationToken,
     ) -> Result<PipelineResult> {
         self.end_input().await?;
-        self.drain_loop(cancel).await
+        self.drain_loop(cancel, None).await
+    }
+
+    pub async fn collect_with_live_input(
+        mut self,
+        mut input: tokio::sync::mpsc::Receiver<PsValue>,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> Result<PipelineResult> {
+        self.drain_loop(cancel, Some(&mut input)).await
     }
 
     /// Ask the server to stop the pipeline. Returns immediately; call
@@ -625,6 +633,7 @@ impl<T: PsrpTransport> PipelineHandle<'_, T> {
     async fn drain_loop(
         &mut self,
         cancel: tokio_util::sync::CancellationToken,
+        mut input: Option<&mut tokio::sync::mpsc::Receiver<PsValue>>,
     ) -> Result<PipelineResult> {
         let mut result = PipelineResult {
             state: PipelineState::Running,
@@ -644,6 +653,21 @@ impl<T: PsrpTransport> PipelineHandle<'_, T> {
                     continue;
                 }
                 msg = self.pool.next_message() => msg?,
+                value = async {
+                    match input.as_mut() {
+                        Some(receiver) => receiver.recv().await,
+                        None => std::future::pending().await,
+                    }
+                }, if !cancel_signalled => {
+                    match value {
+                        Some(value) => self.write_input(value).await?,
+                        None => {
+                            self.end_input().await?;
+                            input = None;
+                        }
+                    }
+                    continue;
+                }
             };
             if msg.pid != self.pid || msg.rpid != self.rpid {
                 tracing::debug!(

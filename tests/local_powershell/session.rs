@@ -6,6 +6,7 @@ use tokio_util::sync::CancellationToken;
 use winrm_rs::{AuthMethod, WinrmConfig, WinrmCredentials};
 
 use super::fixture::{fixture, fixture_session, fixture_with_configuration};
+
 #[tokio::test]
 #[ignore = "requires local pwsh; validates structured commands under actual NoLanguage policy"]
 async fn structured_commands_with_no_language_policy() -> Result<()> {

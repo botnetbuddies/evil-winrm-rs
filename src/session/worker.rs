@@ -55,6 +55,7 @@ impl Session {
                 mut pool,
                 jea,
                 initial_functions,
+                live_receive,
             } = match open {
                 Ok(p) => p,
                 Err(e) => {
@@ -72,15 +73,22 @@ impl Session {
             loop {
                 tokio::select! {
                     request = rx.recv() => match request {
-                        Some(Request::Execute { text, raw, status, input, cancel, reply }) => {
+                        Some(Request::Execute { text, command, raw, status, input, live, cancel, reply }) => {
+                            let full_duplex = command.is_some();
                             pool.reset_output_limit(max_output_bytes);
                             output_budget.start();
+                            live_receive.store(full_duplex, Ordering::Release);
                             tracing::debug!(raw, streaming_input = input.is_some(), "PowerShell request started");
-                            *worker_active.lock().unwrap() = Some(cancel.clone());
+                            if !full_duplex {
+                                *worker_active.lock().unwrap() = Some(cancel.clone());
+                            }
                             host_buffer.0.lock().unwrap().clear();
                             *host_buffer.1.lock().unwrap() = None;
-                            let command = super::execution::Execution { text, raw, status, input, cancel };
+                            *host_buffer.2.lock().unwrap() = live;
+                            let command = super::execution::Execution { text, command, raw, status, input, cancel };
                             let result = super::execution::run(&mut pool, &host_buffer, jea, command).await;
+                            live_receive.store(false, Ordering::Release);
+                            *host_buffer.2.lock().unwrap() = None;
                             let fatal = result.as_ref().err()
                                 .and_then(|error| error.downcast_ref::<PsrpError>())
                                 .is_some_and(fatal_error);

@@ -84,6 +84,7 @@ pub(super) async fn execute_line_to(
                 | "runps"
                 | "loaddll"
                 | "runexe"
+                | "interactive"
                 | "invoke-binary"
                 | "dll-loader"
                 | "donut-loader"
@@ -115,6 +116,14 @@ pub(super) async fn execute_line_to(
             let words = arguments(line)?; if words.len() < 2 { bail!("usage: {name} <local_file> [arguments...]"); }
             let path = resolve_local(&words[1],args.executables.as_deref());
             emit(&load_assembly(session,&path,name=="loaddll",&words[2..]).await?,log)?;
+        }
+        "interactive" => {
+            if log.capture || log.status || !std::io::stdin().is_terminal() {
+                bail!("interactive requires a terminal session");
+            }
+            let invocation = line.trim_start()[name.len()..].trim_start();
+            let words = super::native::parse_invocation(invocation)?;
+            super::native::run(session, &words, log.log).await?;
         }
         "dll-loader" => {
             crate::helpers::install_dll_loader(session).await?;

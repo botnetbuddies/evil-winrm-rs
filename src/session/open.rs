@@ -6,6 +6,7 @@ use anyhow::Result;
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use psrp_rs::{Pipeline, RunspacePool};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use winrm_rs::{WinrmClient, WinrmConfig, WinrmCredentials};
 pub(super) struct PreparedClient {
     pub client: WinrmClient,
@@ -17,6 +18,7 @@ pub(super) struct OpenedRunspace {
     pub pool: RunspacePool<Transport>,
     pub jea: bool,
     pub initial_functions: Vec<String>,
+    pub live_receive: Arc<AtomicBool>,
 }
 pub(super) async fn client(
     host: &str,
@@ -95,6 +97,7 @@ pub(super) async fn runspace(
         .open_psrp_shell(host, &B64.encode(fragments), &uri)
         .await?;
     let command_id = shell.shell_id().into();
+    let live_receive = Arc::new(AtomicBool::new(false));
     let transport = Transport {
         shell: Some(shell.into_owned()),
         command_id,
@@ -102,6 +105,8 @@ pub(super) async fn runspace(
         stop: super::stop::StopRequest::default(),
         max_send_bytes: prepared.max_send_bytes,
         output_budget: output_budget.clone(),
+        live_receive: live_receive.clone(),
+        receive_after: None,
     };
     let mut pool =
         RunspacePool::open_from_transport_with_host(transport, id, 1, 1, host_buffer.clone())
@@ -142,5 +147,6 @@ pub(super) async fn runspace(
         pool,
         jea,
         initial_functions,
+        live_receive,
     })
 }

@@ -11,7 +11,7 @@ mod transport;
 mod worker;
 use anyhow::{Context, Result, bail};
 pub use output::{ConsoleEvent, Output, render};
-use psrp_rs::PsValue;
+use psrp_rs::{Command, PsValue};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -21,9 +21,11 @@ use tokio_util::sync::CancellationToken;
 enum Request {
     Execute {
         text: String,
+        command: Option<Command>,
         raw: bool,
         status: bool,
         input: Option<mpsc::Receiver<PsValue>>,
+        live: Option<mpsc::Sender<ConsoleEvent>>,
         cancel: CancellationToken,
         reply: oneshot::Sender<Result<Output>>,
     },
@@ -100,6 +102,33 @@ impl Session {
             .await?
             .checked()
     }
+    pub async fn command_live_with_input(
+        &self,
+        command: Command,
+        input: mpsc::Receiver<PsValue>,
+        live: mpsc::Sender<ConsoleEvent>,
+        cancel: CancellationToken,
+    ) -> Result<Output> {
+        if self.jea {
+            bail!("native mode is unavailable in JEA");
+        }
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(Request::Execute {
+                text: String::new(),
+                command: Some(command),
+                raw: false,
+                status: false,
+                input: Some(input),
+                live: Some(live),
+                cancel,
+                reply,
+            })
+            .await
+            .context("session is closed")?;
+        rx.await
+            .context("session stopped before returning output")?
+    }
     /// Functions added after connecting, excluding the endpoint's startup functions.
     pub async fn loaded_functions(&self) -> Result<Vec<String>> {
         let result = self
@@ -159,9 +188,11 @@ impl Session {
         self.tx
             .send(Request::Execute {
                 text: text.into(),
+                command: None,
                 raw,
                 status,
                 input,
+                live: None,
                 cancel,
                 reply,
             })

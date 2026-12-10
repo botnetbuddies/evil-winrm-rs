@@ -4,6 +4,7 @@ use async_trait::async_trait;
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use psrp_rs::{PsrpError, PsrpTransport};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use winrm_rs::{OwnedShell, WinrmError};
 /// Owns a WSMan shell while borrowing the client kept alive by the session task.
 pub(super) struct Transport {
@@ -14,6 +15,10 @@ pub(super) struct Transport {
     pub(super) stop: super::stop::StopRequest,
     pub(super) max_send_bytes: usize,
     pub(super) output_budget: Arc<super::limits::OutputBudget>,
+    pub(super) live_receive: Arc<AtomicBool>,
+    // Windows keeps an idle Receive for about 500 ms; give immediate replies
+    // a brief chance to use the same NTLM connection before polling again.
+    pub(super) receive_after: Option<tokio::time::Instant>,
 }
 
 fn command_is_missing(error: &WinrmError) -> bool {
@@ -90,14 +95,27 @@ impl PsrpTransport for Transport {
     async fn recv_chunk(&mut self) -> psrp_rs::Result<Vec<u8>> {
         loop {
             if self.pending_receive.is_none() {
+                if self.live_receive.load(Ordering::Acquire)
+                    && let Some(deadline) = self.receive_after.take()
+                {
+                    tokio::time::sleep_until(deadline).await;
+                }
                 let shell = self
                     .shell
                     .as_ref()
                     .ok_or_else(|| PsrpError::Protocol("closed shell".into()))?
                     .clone();
                 let id = self.command_id.clone();
-                self.pending_receive =
-                    Some(tokio::spawn(async move { shell.receive_next(&id).await }));
+                let live = self.live_receive.load(Ordering::Acquire);
+                self.pending_receive = Some(tokio::spawn(async move {
+                    if live {
+                        shell
+                            .receive_next_with_timeout(&id, std::time::Duration::from_millis(250))
+                            .await
+                    } else {
+                        shell.receive_next(&id).await
+                    }
+                }));
             }
             // Keep the receive task in the transport when cancellation selects
             // the stop branch. Dropping a Receive request can discard the
@@ -116,6 +134,11 @@ impl PsrpTransport for Transport {
             match response {
                 Ok(out) if !out.stdout.is_empty() => {
                     self.output_budget.accept(out.stdout.len())?;
+                    if self.live_receive.load(Ordering::Acquire) {
+                        self.receive_after = Some(
+                            tokio::time::Instant::now() + std::time::Duration::from_millis(10),
+                        );
+                    }
                     return Ok(out.stdout);
                 }
                 Ok(out) if out.done => {

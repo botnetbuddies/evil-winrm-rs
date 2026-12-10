@@ -27,9 +27,11 @@ impl Session {
                     }
                     Request::Execute {
                         text,
+                        command,
                         raw,
                         status,
                         input,
+                        live: _,
                         cancel,
                         reply,
                     } => {
@@ -41,7 +43,13 @@ impl Session {
                             status,
                             request_id: uuid::Uuid::new_v4().to_string(),
                         };
-                        let response = client.execute(args, input, cancel).await;
+                        let response = if command.is_some() {
+                            Err(anyhow::anyhow!(
+                                "live native input is unavailable through the session broker"
+                            ))
+                        } else {
+                            client.execute(args, input, cancel).await
+                        };
                         let result: Result<_> = match response {
                             Ok(mut result) => {
                                 worker_alive.store(result.open, Ordering::Release);

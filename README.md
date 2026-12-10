@@ -24,11 +24,23 @@ evil-winrm-rs --help
 
 Inside the shell, run `menu` for helpers. Tab completes commands and paths; Ctrl+C stops the current command or transfer.
 
+### Interactive Windows executables
+
+At the remote prompt, prefix a direct `.exe` path with `interactive`:
+
+```text
+interactive .\tool.exe
+```
+
+The executable runs in a Windows pseudoconsole in the current PowerShell runspace. Other commands, including `.exe` paths without the prefix, use normal PowerShell execution.
+
+Use `interactive` when a program needs console input. Input is line-based, and console behavior can differ from a local terminal. It accepts an explicit remote `.exe` path and arguments, not PowerShell pipelines.
+
 ## Install
 
 Download the Linux or Windows x64 archive from [releases](https://github.com/botnetbuddies/evil-winrm-rs/releases/latest), extract it, and put the executable on your `PATH`. All features are included; Windows packages use static OpenSSL.
 
-Linux packages need glibc 2.39+, OpenSSL 3 and Kerberos/GSSAPI runtime libraries. See [build and install](https://github.com/botnetbuddies/evil-winrm-rs/wiki/Build-and-install) for source builds, feature selection and Docker.
+Linux packages need glibc 2.39+, OpenSSL 3 and Kerberos/GSSAPI runtime libraries. Source builds also need the .NET 8 SDK to compile the native console bridge. See [build and install](https://github.com/botnetbuddies/evil-winrm-rs/wiki/Build-and-install) for feature selection and Docker.
 
 ## Credits and license
 

@@ -1,6 +1,7 @@
 //! SOAP envelope builders for WS-Management shell lifecycle operations.
 
 use std::fmt::Write;
+use std::time::Duration;
 
 use uuid::Uuid;
 
@@ -83,6 +84,24 @@ fn build_header_for(
     timeout_secs: u64,
     max_envelope_size: u32,
 ) -> String {
+    build_header_for_duration(
+        endpoint,
+        action,
+        resource_uri,
+        shell_id,
+        Duration::from_secs(timeout_secs),
+        max_envelope_size,
+    )
+}
+
+fn build_header_for_duration(
+    endpoint: &str,
+    action: &str,
+    resource_uri: &str,
+    shell_id: Option<&str>,
+    timeout: Duration,
+    max_envelope_size: u32,
+) -> String {
     let message_id = Uuid::new_v4();
     let selector = if let Some(sid) = shell_id {
         let escaped_sid = xml_escape(sid);
@@ -100,6 +119,11 @@ fn build_header_for(
     // namespace into it and the PSRP builders take a configuration name.
     // Escape it like every other interpolated value.
     let escaped_resource_uri = xml_escape(resource_uri);
+    let timeout = if timeout.subsec_millis() == 0 {
+        timeout.as_secs().to_string()
+    } else {
+        format!("{}.{:03}", timeout.as_secs(), timeout.subsec_millis())
+    };
     format!(
         r#"  <s:Header>
     <wsa:To>{escaped_endpoint}</wsa:To>
@@ -111,7 +135,7 @@ fn build_header_for(
     <wsman:MaxEnvelopeSize s:mustUnderstand="true">{max_envelope_size}</wsman:MaxEnvelopeSize>
     <wsa:MessageID>uuid:{message_id}</wsa:MessageID>
     <wsman:Locale xml:lang="en-US" s:mustUnderstand="false"/>
-    <wsman:OperationTimeout>PT{timeout_secs}S</wsman:OperationTimeout>{selector}
+    <wsman:OperationTimeout>PT{timeout}S</wsman:OperationTimeout>{selector}
   </s:Header>"#
     )
 }
@@ -293,16 +317,16 @@ pub(crate) fn receive_psrp_request(
     endpoint: &str,
     shell_id: &str,
     command_id: Option<&str>,
-    timeout_secs: u64,
+    timeout: Duration,
     max_envelope_size: u32,
     resource_uri: &str,
 ) -> String {
-    let header = build_header_for(
+    let header = build_header_for_duration(
         endpoint,
         ACTION_RECEIVE,
         resource_uri,
         Some(shell_id),
-        timeout_secs,
+        timeout,
         max_envelope_size,
     );
     let stream = match command_id {
@@ -1295,10 +1319,11 @@ mod tests {
             "http://host:5985/wsman",
             "SHELL-1",
             Some("CMD-1"),
-            60,
+            Duration::from_millis(250),
             153_600,
             RESOURCE_URI_PSRP,
         );
+        assert!(xml.contains("<wsman:OperationTimeout>PT0.250S</wsman:OperationTimeout>"));
         assert!(xml.contains("SHELL-1"));
         assert!(xml.contains("CMD-1"));
         assert!(xml.contains("Receive"));
@@ -1314,7 +1339,7 @@ mod tests {
             "http://host:5985/wsman",
             "SHELL-1",
             None,
-            60,
+            Duration::from_secs(60),
             153_600,
             RESOURCE_URI_PSRP,
         );
