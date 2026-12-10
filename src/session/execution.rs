@@ -2,11 +2,12 @@
 use super::{ConsoleEvent, Output, host::HostBuffer, transport::Transport};
 use crate::command::{interactive_pipeline, jea_pipelines};
 use anyhow::Result;
-use psrp_rs::{Pipeline, PsValue, PsrpError, RunspacePool};
+use psrp_rs::{Command, Pipeline, PsValue, PsrpError, RunspacePool};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 pub(super) struct Execution {
     pub text: String,
+    pub command: Option<Command>,
     pub raw: bool,
     pub status: bool,
     pub input: Option<mpsc::Receiver<PsValue>>,
@@ -20,11 +21,13 @@ pub(super) async fn run(
 ) -> Result<Output> {
     let Execution {
         text,
+        command,
         raw,
         status,
         mut input,
         cancel,
     } = command;
+    let full_duplex = command.is_some();
 
     if status && !jea {
         Pipeline::new("$global:LASTEXITCODE = $null")
@@ -33,7 +36,9 @@ pub(super) async fn run(
             .await?;
         host_buffer.0.lock().unwrap().clear();
     }
-    let pipelines = if raw {
+    let pipelines = if let Some(command) = command {
+        vec![Pipeline::empty().add_command(command)]
+    } else if raw {
         vec![Pipeline::new(text)]
     } else if jea {
         jea_pipelines(&text)?
@@ -48,18 +53,24 @@ pub(super) async fn run(
                 .retaining_failed_output()
                 .start(pool)
                 .await?;
-            loop {
-                let value = tokio::select! {
-                    biased;
-                    _ = cancel.cancelled() => break,
-                    value = input.recv() => value,
-                };
-                let Some(value) = value else {
-                    break;
-                };
-                handle.write_input(value).await?;
+            if full_duplex {
+                handle
+                    .collect_with_live_input(input, cancel.clone())
+                    .await?
+            } else {
+                loop {
+                    let value = tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => break,
+                        value = input.recv() => value,
+                    };
+                    let Some(value) = value else {
+                        break;
+                    };
+                    handle.write_input(value).await?;
+                }
+                handle.collect_with_cancel(cancel.clone()).await?
             }
-            handle.collect_with_cancel(cancel.clone()).await?
         } else {
             pipeline
                 .retaining_failed_output()

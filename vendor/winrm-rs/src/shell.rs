@@ -340,6 +340,18 @@ impl<'a> Shell<'a> {
     /// Callers should accumulate stdout/stderr and stop when
     /// [`done`](ReceiveOutput::done) is `true`.
     pub async fn receive_next(&self, command_id: &str) -> Result<ReceiveOutput, WinrmError> {
+        self.receive_next_with_timeout(
+            command_id,
+            Duration::from_secs(self.client.config().operation_timeout_secs),
+        )
+        .await
+    }
+
+    pub async fn receive_next_with_timeout(
+        &self,
+        command_id: &str,
+        operation_timeout: Duration,
+    ) -> Result<ReceiveOutput, WinrmError> {
         let endpoint = self.client.endpoint(&self.host);
         let config = self.client.config();
         let is_psrp = self.resource_uri.contains("powershell");
@@ -354,7 +366,7 @@ impl<'a> Shell<'a> {
                 &endpoint,
                 &self.shell_id,
                 cid,
-                config.operation_timeout_secs,
+                operation_timeout,
                 config.max_envelope_size,
                 &self.resource_uri,
             )
@@ -363,7 +375,7 @@ impl<'a> Shell<'a> {
                 &endpoint,
                 &self.shell_id,
                 command_id,
-                config.operation_timeout_secs,
+                operation_timeout.as_secs().max(1),
                 config.max_envelope_size,
                 &self.resource_uri,
             )
@@ -455,6 +467,15 @@ impl OwnedShell {
     pub async fn receive_next(&self, id: &str) -> Result<ReceiveOutput, WinrmError> {
         self.borrowed().receive_next(id).await
     }
+    pub async fn receive_next_with_timeout(
+        &self,
+        id: &str,
+        operation_timeout: Duration,
+    ) -> Result<ReceiveOutput, WinrmError> {
+        self.borrowed()
+            .receive_next_with_timeout(id, operation_timeout)
+            .await
+    }
     pub async fn send_input(&self, id: &str, bytes: &[u8], end: bool) -> Result<(), WinrmError> {
         self.borrowed().send_input(id, bytes, end).await
     }
@@ -514,6 +535,8 @@ impl Drop for Shell<'_> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use crate::client::WinrmClient;
     use crate::config::{AuthMethod, WinrmConfig, WinrmCredentials};
     use crate::error::WinrmError;
@@ -1164,6 +1187,16 @@ mod tests {
         let output = shell.receive_next("RECV-CMD").await.unwrap();
         assert!(output.done);
         assert!(!output.stdout.is_empty());
+        shell
+            .receive_next_with_timeout("RECV-CMD", Duration::from_secs(1))
+            .await
+            .unwrap();
+        let requests = server.received_requests().await.unwrap();
+        assert!(requests.iter().any(|request| {
+            let body = String::from_utf8_lossy(&request.body);
+            body.contains("<rsp:Receive>")
+                && body.contains("<wsman:OperationTimeout>PT1S</wsman:OperationTimeout>")
+        }));
     }
 
     #[tokio::test]

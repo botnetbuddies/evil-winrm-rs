@@ -8,6 +8,7 @@ pub(super) const BUILTINS: &[&str] = &[
     "runps",
     "loaddll",
     "runexe",
+    "interactive",
     "Invoke-Binary",
     "Dll-Loader",
     "Donut-Loader",
@@ -38,6 +39,10 @@ pub(super) fn menu_help(jea: bool) -> String {
                 (
                     "runps <file|-|URL> [args]",
                     "Run a script with arguments in a child scope",
+                ),
+                (
+                    "interactive <remote.exe> [args...]",
+                    "Run a remote native program with line-based input",
                 ),
             ][..],
         ),

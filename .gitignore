@@ -2,6 +2,8 @@
 **/target/
 /tests/fixtures/**/bin/
 /tests/fixtures/**/obj/
+/native_bridge/bin/
+/native_bridge/obj/
 /vendor/**/Cargo.lock
 *.exe
 *.dll

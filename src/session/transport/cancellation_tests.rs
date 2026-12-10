@@ -95,6 +95,8 @@ async fn fixture(reject_stop: bool) -> (Transport, tokio::task::JoinHandle<()>) 
             stop: super::super::stop::StopRequest::default(),
             max_send_bytes: 100_000,
             output_budget: Arc::new(super::super::limits::OutputBudget::new(None)),
+            live_receive: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            receive_after: None,
         },
         task,
     )

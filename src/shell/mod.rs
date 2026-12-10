@@ -4,6 +4,7 @@ mod completion;
 mod dispatch;
 mod editor;
 mod menu;
+mod native;
 mod output;
 mod paths;
 mod scripts;
